@@ -1,0 +1,8 @@
+*env
+*temp.py
+*.pyc
+*__pycache__
+.vscode
+*temp
+*.json
+*pem
