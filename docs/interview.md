@@ -18,9 +18,9 @@ The leader appends a trade to its log and sends the row to followers. The fronte
 
 No. It is an experimental Paxos-style path. A client can receive the response before a quorum completes, and the catalog changes before the consensus path. Its persistence and recovery do not demonstrate the safety conditions needed for linearizable Multi-Paxos.
 
-### What happens if the process crashes between the inventory update and order logging?
+### How does the current version handle a crash after inventory changes?
 
-The catalog may reflect the trade while the order log does not. The original services do not wrap these separate writes in a transaction. Durable order processing needs an explicit commit point, recovery rules, and idempotency for retries.
+In the default `src/` path, the catalog commits inventory and the trade result together in SQLite. If an order node crashes before appending its CSV projection, the client can retry with the same `Idempotency-Key` to get the saved result, and the node rebuilds the missing projection from the ledger. The original implementation did not have this shared commit boundary; `src_paxos/` remains experimental and does not use the new ledger.
 
 ### How would you improve it?
 
@@ -36,7 +36,15 @@ Replica discovery inferred a node's ID from its hostname, which failed with loca
 
 ### What changed in protocol handling?
 
-Both service trees now incrementally parse bounded HTTP requests and internal JSON RPC messages. The protocol demo covers fragmented requests, pipelined lookups, oversized-body rejection, and a 503 after bounded failover when replicas are unavailable. The frontend retries an order only if the connection failed before sending; if a write may have arrived but its reply is lost, it returns an unknown-outcome 503 without replaying the write. That behavior limits automatic duplicates but does not resolve the order durably.
+Both service trees now incrementally parse bounded HTTP requests and internal JSON RPC messages. The protocol demo covers fragmented requests, pipelined lookups, oversized-body rejection, and a 503 after bounded failover when replicas are unavailable. If a write may have arrived but its reply is lost, it is not automatically replayed. In the default `src/` path, phase 04 lets the client resolve that ambiguity by retrying with the same `Idempotency-Key`; the experimental `src_paxos/` path does not have that ledger-backed behavior.
+
+### How should a client choose an idempotency key?
+
+Use a unique nonempty ASCII HTTP token of at most 128 characters for each intended trade, and keep it unchanged across retries of that trade. The same key and body return the original result; a different body with that key returns HTTP 409. The key is not a consensus mechanism and the ledger is hosted by one catalog service.
+
+### What did the durability walkthrough verify?
+
+It crashes an order node after the catalog has committed but before the CSV projection is written. The retry through another node returns the same order without a second inventory change; a conflicting body gets 409; catalog restart preserves the result; and the failed node rebuilds its projection. The captured output is in `docs/durability-demo-output.txt`.
 
 ### What does the Compose health check guarantee?
 
@@ -44,4 +52,4 @@ Only that a TCP connection can be made to the service port. Compose makes the or
 
 ### How do you install and run the demo?
 
-Create a Python virtual environment, install `requirements-dev.txt`, and run one of the three commands in the README. The runner and its HTTP client use the standard library; the services need the pinned `requests` and `readerwriterlock` dependencies.
+Create a Python virtual environment, install `requirements-dev.txt`, and run one of the four commands in the README. The runner and its HTTP client use the standard library; the services need the pinned `requests` and `readerwriterlock` dependencies.
