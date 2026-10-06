@@ -10,6 +10,10 @@ It exposes stock lookup and trade operations through a frontend. The frontend ca
 
 The repository preserves a course project that began as a collaboration between RiKan47 and chaitanya1812. The original repository has one source commit, so it cannot establish individual ownership of particular components. Describe any new work in this branch separately and specifically; do not assign original components to one person based on guesswork.
 
+### How does this project complement Keystone KV?
+
+Keystone KV focuses on a general RESP-style key-value server, expiration, snapshots, and replication. This project focuses on a stock-trading workflow: atomically changing inventory and recording a trade, resolving retries with an idempotency key, and rebuilding order-log projections after a crash. Together they show work on both a reusable storage service and a state-changing application built from services.
+
 ### What does the project teach about replication?
 
 The leader appends a trade to its log and sends the row to followers. The frontend elects a reachable replica using the greatest replica ID and retries requests after detecting a connection failure. This makes the main ideas visible, while also exposing why a reachable node with a large ID is not necessarily a safe leader and why retrying an operation can duplicate effects.
@@ -46,10 +50,14 @@ Use a unique nonempty ASCII HTTP token of at most 128 characters for each intend
 
 It crashes an order node after the catalog has committed but before the CSV projection is written. The retry through another node returns the same order without a second inventory change; a conflicting body gets 409; catalog restart preserves the result; and the failed node rebuilds its projection. The captured output is in `docs/durability-demo-output.txt`.
 
+### What will the load test measure?
+
+The planned same-host k6 run mixes stock lookups, buy/sell orders, order retrieval, and same-key replay every fifth local iteration. It runs fresh clusters at 1, 8, and 16 virtual users, with 300 iterations and three repeats, checking requests and HTTP failures while recording latency distributions. Results are not recorded yet; I would not put a performance number on a resume until the run and environment are documented.
+
 ### What does the Compose health check guarantee?
 
 Only that a TCP connection can be made to the service port. Compose makes the original leader-follower application convenient to run locally, but health status is not a consistency or quorum-commit guarantee. Its frontend is bound to `127.0.0.1:5001`, and `docker compose -f compose.yaml down -v` deletes the named volume containing CSV data.
 
 ### How do you install and run the demo?
 
-Create a Python virtual environment, install `requirements-dev.txt`, and run one of the four commands in the README. The runner and its HTTP client use the standard library; the services need the pinned `requests` and `readerwriterlock` dependencies.
+Create a Python virtual environment, install `requirements-dev.txt`, and run one of the five local commands in the README; the benchmark command also needs k6 installed. The demos and Python runner use the standard library, while services need the pinned `requests` and `readerwriterlock` dependencies.
