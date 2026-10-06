@@ -16,7 +16,13 @@ The Paxos-style fork contains prepare/accept/learn paths, but important safety c
 
 Run `scripts/walkthrough.py` for the leader-follower path, or add `--paxos` for the experimental variant. Both exercise a stock lookup, buy, invalidation, order retrieval, three replica logs, stopping the leader, trading through its replacement, and restarting and recovering the stopped replica. The captured runs are linked from the [README](../README.md). These are serial demonstrations, not partition-safety or zero-loss proofs.
 
-The recovery scenario also exposed that leader lookup parsed replica identity from the hostname. That broke when localhost URLs used `127.0.0.1`; both trees now query configured replicas and use the ID returned by each ping. This is one concrete fix discovered by making the scenario runnable, while simultaneous failures and concurrent requests remain outside the demo.
+The recovery scenario exposed that leader lookup parsed replica identity from the hostname. That broke with localhost URLs such as `127.0.0.1`; both trees now query configured replicas and use the ID returned by each ping.
+
+## Protocol and failover changes
+
+Both service trees now parse HTTP requests and internal `action:JSON` messages incrementally, with explicit size limits and socket timeouts. This addresses TCP's stream behavior: a request may arrive in fragments, and multiple requests may arrive together. The protocol walkthrough checks fragmented headers and a large JSON body, two pipelined lookups, early rejection of an oversized declared body, and a bounded 503 when all order replicas are stopped. See [protocol-demo-output.txt](protocol-demo-output.txt).
+
+The frontend makes at most two attempts. It retries a write only when connecting fails before sending; if the request may have reached a replica and the reply is lost, it returns an unknown-outcome 503 and does not replay the write. This avoids automatic duplicate submissions, but does not give clients a durable or idempotent order result. Catalog mutation still precedes order recording, so order correctness and durability remain open work.
 
 The container setup in `compose.yaml` makes the original leader-follower services easy to start locally. Its TCP-only health checks establish port availability, not service correctness or distributed guarantees. Catalog and order CSV data persists in a named volume until it is removed with `docker compose -f compose.yaml down -v`.
 
@@ -24,8 +30,8 @@ The container setup in `compose.yaml` makes the original leader-follower service
 
 - What should a client response mean: accepted by one process, committed by a quorum, or durably applied?
 - How could a crash between inventory update and order logging be repaired without duplicating a trade?
-- What message framing would make the TCP protocol correct when a message arrives in multiple chunks?
+- What idempotency and recovery protocol should let clients resolve an unknown order outcome?
 - What state must be persisted before a replica can safely acknowledge an accepted value?
 - Which invariants and fault-injection cases would distinguish a working demo from a correctness claim?
 
-The historical material in [design.md](design.md), [evaluation.md](evaluation.md), and [paxos.md](paxos.md) is retained as coursework documentation. Its reported behavior and measurements should be read in that historical context, not as current guarantees.
+The historical material in [design.md](design.md), [evaluation.md](evaluation.md), and [paxos.md](paxos.md) is retained as coursework documentation. Phase 02 is merged as `v0.2.0`; phase 03 is pending CI and merge. Order durability and idempotency, plus k6 measurements, remain future work.
