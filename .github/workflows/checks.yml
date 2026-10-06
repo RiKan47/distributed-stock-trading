@@ -1,0 +1,33 @@
+name: Checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Unit tests and protocol observations
+        run: python -m unittest discover -s tests
+      - name: Leader-follower walkthrough
+        run: python scripts/walkthrough.py
+      - name: Experimental Paxos walkthrough
+        run: python scripts/walkthrough.py --paxos
+      - name: Compose configuration
+        run: docker compose -f compose.yaml config --quiet
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compose application smoke test
+        run: |
+          trap 'docker compose -f compose.yaml down -v' EXIT
+          docker compose -f compose.yaml up --build -d --wait
+          python scripts/smoke.py

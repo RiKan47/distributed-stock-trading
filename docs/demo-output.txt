@@ -1,0 +1,15 @@
+DISTRIBUTED STOCK TRADING - isolated local walkthrough
+
+1. The frontend chooses the highest responding order replica
+  Leader: order3 (frontend-coordinated selection, not Raft).
+
+2. Lookup, buy, and catalog-triggered cache invalidation
+  Buy order recorded; repeated lookup observes quantity 998.
+
+3. Inspect the three persistent order logs
+  The serial demo order appears in all three CSV logs.
+
+4. Stop the leader, trade through its replacement, and recover
+  Leader changed to order2; order3 fetched its missed order on restart.
+
+Walkthrough passed. This serial scenario is not a partition-safety or zero-loss proof.
