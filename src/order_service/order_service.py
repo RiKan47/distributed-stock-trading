@@ -1,3 +1,7 @@
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from shared.rpc import JSONReader, RPCError, call as rpc_call
 import socket
 import threading
 import json
@@ -69,16 +73,7 @@ def get_replica_id():
 
 
 def call_catalog_service(action, stock_name, quantity):
-    # Call the catalog service to update stock.
-    # action is either "decrease" for a buy or "increase" for a sell.
-    payload = json.dumps({"name": stock_name, "quantity": quantity})
-    message = f"{action}:{payload}"
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.connect((config["CATALOG_SERVICE_HOST"], config["CATALOG_SERVICE_PORT"]))
-        sock.sendall(message.encode("utf-8"))
-        response = sock.recv(1024).decode("utf-8")
-        return json.loads(response)
-
+    return rpc_call((config["CATALOG_SERVICE_HOST"], config["CATALOG_SERVICE_PORT"]), action, {"name": stock_name, "quantity": quantity})
 
 def get_next_transaction_number():
     # Generate and return a unique, incremental transaction number
@@ -282,51 +277,17 @@ def propagate_to_other_replicas(row_data):
 
 
 def send_msg_to_socket(url, message):
+    parsed = urlparse(url)
+    action, payload = message.split(":", 1)
     try:
-        parsed = urlparse(url)
-        hostname = parsed.hostname
-        port = parsed.port 
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.connect((hostname, port))
-            sock.sendall(message.encode("utf-8"))
-            resp = sock.recv(1024).decode("utf-8")
-            response = json.loads(resp)
-            return response
-    except Exception as e:
-        print("error while connecting to the socket : ", e)
-        return {"error": f"error while connecting client : {url} : {e}"}
-    
-
+        return rpc_call((parsed.hostname, parsed.port), action, json.loads(payload))
+    except RPCError as error:
+        return {"error": str(error)}
 
 def call_order_and_get_txns(url, txn_no):
     parsed = urlparse(url)
-    hostname = parsed.hostname
-    port = parsed.port 
-    payload = json.dumps({Transaction_number_key:txn_no})
-    message = f"get_transactions:{payload}"
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.connect((hostname, port))
-        sock.sendall(message.encode("utf-8"))
-        chunks = b""
-        try:
-            while True:
-                # print("recv chunk ... ", )
-                chunk = sock.recv(1024)
-                # print("chunk received ... ", )
-                if not chunk:
-                    print("break when done chunk none....")
-                    break
-                chunks += (chunk)
-                if b"<END>" in chunk:
-                    print("break when done delimiter found....")
-                    break
-        except Exception as e:
-            print("assuming message scan is complete timing out socket : ", e)
-            pass
-        print("read chunks done from leader order service...")
-        # response = (b''.join(chunks).decode("utf-8"))
-        response = chunks.decode("utf-8").replace("<END>", "")
-        return response
+    response = rpc_call((parsed.hostname, parsed.port), "get_transactions", {Transaction_number_key: txn_no})
+    return json.dumps(response)
 
 def get_leader_url_from_id():
     # Replica IDs are protocol data, not a suffix of the DNS hostname.
@@ -343,7 +304,7 @@ def get_leader_from_FE():
     host = config["FRONTEND_SERVICE_HOST"]
     port = config["FRONTEND_SERVICE_PORT"]
     url = f"http://{host}:{port}/order_leader"
-    response = requests.get(url, headers={"Connection-Timeout": "30"})
+    response = requests.get(url, headers={"Connection-Timeout": "30"}, timeout=5)
     # Check if the request was successful
     if response.status_code == 200:
         print("Response data:", response.text)
@@ -400,20 +361,14 @@ def get_latest_txn_id():
 def handle_client(conn, addr):
 
     print(f"New client connected: {addr} on thread {threading.current_thread().name}")
+    conn.settimeout(5)
+    reader = JSONReader(conn)
     while True:
         try:
-            request = conn.recv(1024)
-            if not request:
-                print(f"closing connection with client: {addr} on thread {threading.current_thread().name}")
+            parsed_command = reader.read(command=True)
+            if parsed_command is None:
                 break
-
-            request = request.decode("utf-8").strip()
-            print(f"Serving clinet: {addr} on thread {threading.current_thread().name}: req_data : ",request)
-
-            # Parse the action and payload.
-            # Example: "buy:{"name": "GameStart", "quantity": 1}"
-            action, payload = request.split(":", 1)
-            order_data = json.loads(payload)
+            action, order_data = parsed_command
 
             action_lower = action.lower()
             
@@ -504,6 +459,17 @@ def init_order_log():
 def str_to_bool(s):
     return s.lower() in ('true', '1', 'yes', 'on', 't', 'y')
 
+connection_slots = threading.BoundedSemaphore(100)
+
+
+def serve_admitted_client(conn, addr):
+    try:
+        handle_client(conn, addr)
+    finally:
+        conn.close()
+        connection_slots.release()
+
+
 def main():
     config["ORDER_LOG_FILE"] = os.getenv("ORDER_LOG_FILE", config["ORDER_LOG_FILE"])
     init_order_log()  # Ensure the order log file exists
@@ -553,7 +519,10 @@ def main():
     executor = ThreadPoolExecutor(max_workers=100)
     while True:
         conn, addr = s.accept()
-        executor.submit(handle_client, conn, addr)
+        if not connection_slots.acquire(blocking=False):
+            conn.close()
+            continue
+        executor.submit(serve_admitted_client, conn, addr)
 
 if __name__ == "__main__":
     main()

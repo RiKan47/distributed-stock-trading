@@ -1,0 +1,6 @@
+TRADING PROTOCOL - real TCP request boundaries
+  Fragmented headers and a >2KiB compact JSON body: accepted.
+  Two pipelined lookups: two correctly framed responses.
+  Oversized declared body: rejected before receiving its payload.
+  All order replicas stopped: bounded HTTP 503 response.
+Protocol demo passed. Ambiguous writes are not automatically replayed.

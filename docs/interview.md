@@ -24,7 +24,7 @@ The catalog may reflect the trade while the order log does not. The original ser
 
 ### How would you improve it?
 
-First define the response and commit semantics. Then add reliable message framing, durable order state, idempotency keys, and recovery tests that interrupt each step. For any consensus claim, I would state invariants and test failures that can falsify them before reporting availability or consistency guarantees.
+First define response and commit semantics. Then make order state durable and retries idempotent, with recovery tests that interrupt each step. For any consensus claim, state the invariants and failure cases that support it before making availability or consistency claims.
 
 ### What does the current local demo show?
 
@@ -34,10 +34,14 @@ Run `scripts/walkthrough.py` for the leader-follower version or add `--paxos` fo
 
 Replica discovery inferred a node's ID from its hostname, which failed with localhost URLs such as `127.0.0.1`. Both service trees now ping configured replicas and use the returned IDs. The demo exercises this fix during leader selection and recovery.
 
+### What changed in protocol handling?
+
+Both service trees now incrementally parse bounded HTTP requests and internal JSON RPC messages. The protocol demo covers fragmented requests, pipelined lookups, oversized-body rejection, and a 503 after bounded failover when replicas are unavailable. The frontend retries an order only if the connection failed before sending; if a write may have arrived but its reply is lost, it returns an unknown-outcome 503 without replaying the write. That behavior limits automatic duplicates but does not resolve the order durably.
+
 ### What does the Compose health check guarantee?
 
 Only that a TCP connection can be made to the service port. Compose makes the original leader-follower application convenient to run locally, but health status is not a consistency or quorum-commit guarantee. Its frontend is bound to `127.0.0.1:5001`, and `docker compose -f compose.yaml down -v` deletes the named volume containing CSV data.
 
 ### How do you install and run the demo?
 
-Create a Python virtual environment, install `requirements-dev.txt`, and run either command from the README. The runner and its HTTP client use the standard library; the services need the pinned `requests` and `readerwriterlock` dependencies.
+Create a Python virtual environment, install `requirements-dev.txt`, and run one of the three commands in the README. The runner and its HTTP client use the standard library; the services need the pinned `requests` and `readerwriterlock` dependencies.
