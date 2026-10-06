@@ -132,6 +132,11 @@ def validate_summary(summary, expected_iterations):
         raise RuntimeError(
             f"k6 checks failed: checks={checks}, http_req_failed={http_failures}, journey_ok={journey_rate}"
         )
+    metrics = summary.get("metrics", {})
+    completed = metrics.get("iterations", {}).get("values", {}).get("count")
+    successful = metrics.get("journey_ok", {}).get("values", {}).get("passes")
+    if completed != expected_iterations or successful != expected_iterations:
+        raise RuntimeError(f"incomplete workload: iterations={completed}, successful journeys={successful}")
     duration = summary.get("journey_duration_ms", {})
     if not isinstance(duration.get("p99"), (int, float)):
         raise RuntimeError(f"p99 journey duration is missing: {duration}")
