@@ -36,4 +36,4 @@ The container setup in `compose.yaml` makes the original leader-follower service
 - What state must be persisted before a replica can safely acknowledge an accepted value?
 - Which invariants and fault-injection cases would distinguish a working demo from a correctness claim?
 
-The historical material in [design.md](design.md), [evaluation.md](evaluation.md), and [paxos.md](paxos.md) is retained as coursework documentation. Phase 02 is merged as `v0.2.0`, and phase 03 as `v0.3.0`. Phase 04 is implemented and pending CI and merge; repeatable k6 measurements remain future work.
+The historical material in [design.md](design.md), [evaluation.md](evaluation.md), and [paxos.md](paxos.md) is retained as coursework documentation. Phase 02 is merged as `v0.2.0`, and phase 03 as `v0.3.0`. Phase 04 is merged as `v0.4.0`; phase 05 records repeatable k6 measurements as `v0.5.0`. Continue with [benchmarks.md](benchmarks.md) to understand workload design, measured saturation, and the limits of the results.
