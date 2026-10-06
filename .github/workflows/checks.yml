@@ -24,6 +24,14 @@ jobs:
         run: python scripts/protocol_demo.py
       - name: Post-commit crash and retry demo
         run: python scripts/durability_demo.py
+      - name: Install pinned k6
+        run: |
+          curl --fail --location --retry 3 -o /tmp/k6.tar.gz https://github.com/grafana/k6/releases/download/v2.3.0/k6-v2.3.0-linux-amd64.tar.gz
+          echo '39c3117b6af817592dcd0ce4242105c0a7af10948c2a425306f0be8f7a8a8ab1  /tmp/k6.tar.gz' | sha256sum --check
+          tar -xzf /tmp/k6.tar.gz -C /tmp
+          echo '/tmp/k6-v2.3.0-linux-amd64' >> "$GITHUB_PATH"
+      - name: k6 correctness smoke
+        run: python scripts/benchmark.py --vus 1 4 --iterations 20 --repeats 1 --output /tmp/k6-smoke.json
       - name: Compose configuration
         run: docker compose -f compose.yaml config --quiet
   container:
