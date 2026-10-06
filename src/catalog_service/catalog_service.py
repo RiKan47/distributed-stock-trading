@@ -2,6 +2,8 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from shared.rpc import JSONReader, RPCError, call as rpc_call
+from shared.ledger import TradeLedger
+ledger = None
 import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -99,37 +101,18 @@ def load_default_catalog():
 
 # Fetch stock details
 def get_stock_details(stock_name):
-    # use read lock
-    with rw_lock.gen_rlock():
-        stock = catalog.get(stock_name)
-        if stock:
-            return {"name": stock_name, "price": stock["price"], "quantity": stock["quantity"]}
-        return None
+    return ledger.lookup(stock_name)
 
-def update_catalog(stock_name, quantity):
-    fieldnames = ["name", "price", "quantity"]
-
-    # Open the CSV file and read all rows
-    with open(config["CATALOG_FILE"], mode='r', newline='') as file:
-        rows = list(csv.DictReader(file))
-
-    # Find and update the specific stock's quantity
-    updated = False
-    for row in rows:
-        if row["name"] == stock_name:
-            row["quantity"] = quantity  # Update the quantity
-            updated = True
-            break
-
-    if updated:
-        # Overwrite the CSV file with updated rows
-        with open(config["CATALOG_FILE"], mode='w', newline='') as file:
-            writer = csv.DictWriter(file, fieldnames=fieldnames)
-            writer.writeheader()
-            writer.writerows(rows)
-        print(f"Catalog updated for stock: {stock_name}")
-    else:
-        print(f"Stock {stock_name} not found in catalog.")
+def trade(order_data):
+    response = ledger.trade(order_data.get("request_id"), order_data.get("name"), order_data.get("type"), order_data.get("quantity"))
+    if "data" in response and config["USE_CACHE"]:
+        try:
+            invalidate_cache_fe_req(order_data["name"])
+        except requests.RequestException as error:
+            # The ledger has committed. Cache invalidation is best effort;
+            # the frontend also expires cached lookups after one second.
+            print(f"Cache invalidation failed after commit: {error}")
+    return response
 
 def invalidate_cache_fe_req(stock_name):
     host = config["FRONTEND_SERVICE_HOST"]
@@ -139,39 +122,7 @@ def invalidate_cache_fe_req(stock_name):
 
 # Handle stock update (increment or decrement based on order type)
 def update_stock(order_data, action):
-    stock_name = order_data.get("name")
-    quantity = order_data.get("quantity")
-    trade_type = action
-
-    quantity = int(quantity)
-    if quantity <= 0: 
-         return {"error": {"code":400, "message":"Bad Request: Order quantity should be valid"}}
-
-    print("update stock request : ", stock_name, quantity, trade_type)
-
-    if stock_name not in catalog:
-        return {"error": {"code":404, "message":"Stock not found"}}
-    
-    # use write lock
-    with rw_lock.gen_wlock():  # Use write lock to update the catalog
-        stock = catalog[stock_name]
-        if trade_type == "decrease":
-            if stock["quantity"] < quantity: return {"error":{"code":422,"message":"Not enough stock to buy"}}
-            stock["quantity"] -= quantity
-        elif trade_type == "increase":
-            stock["quantity"] += quantity
-        else:
-            return {"error": {"code":404,"message":"Invalid trade type"}}
-        
-        # Update the specific row in the catalog file after modifying the stock
-        update_catalog(stock_name, stock["quantity"])
-
-        # invlidate cache in FE
-        if config["USE_CACHE"]: invalidate_cache_fe_req(stock_name)
-        
-    return {"status": "Stock updated", "name": stock_name, "new_quantity": stock["quantity"]}
-
-
+    return {"error": {"code": 400, "message": "Use the trade operation with an idempotency key"}}
 
 def handle_lookup(req_data):
     stock_name = req_data.get("name")
@@ -195,6 +146,13 @@ def handle_client(c, addr):
 
             if action.lower() == "lookup":
                 response = handle_lookup(req_data)
+            elif action.lower() == "trade":
+                response = trade(req_data)
+            elif action.lower() == "get_order":
+                order = ledger.get_order(int(req_data["transaction_number"]))
+                response = {"data": order} if order is not None else {"error": {"code": 404, "message": "Order not found"}}
+            elif action.lower() == "orders_since":
+                response = {"data": {"rows": ledger.orders_since(int(req_data.get("after", -1)), 100)}}
             elif action.lower() == "increase" or action.lower() == "decrease":
                 response = update_stock(req_data, action.lower())
             else:
@@ -226,11 +184,22 @@ def serve_admitted_client(conn, addr):
 
 
 def main():
+    global ledger
     config["CATALOG_FILE"] = os.getenv("CATALOG_FILE", config["CATALOG_FILE"])
 
     init_catalog() # save the default catalog values in catalog is not present.
 
     load_default_catalog()  # Load catalog from CSV file on startup
+    ledger_path = os.getenv("CATALOG_LEDGER_FILE", config["CATALOG_FILE"] + ".sqlite3")
+    if not os.path.exists(ledger_path):
+        # Avoid silently mixing an old CSV order history with new ledger IDs.
+        for legacy_log in Path(config["CATALOG_FILE"]).parent.glob("orders*.csv"):
+            with legacy_log.open() as stream:
+                if sum(1 for _ in csv.reader(stream)) > 1:
+                    raise RuntimeError("Existing CSV orders require deliberate migration; use a fresh data directory")
+    seed = {name: {"name": name, **stock} for name, stock in catalog.items()}
+    ledger = TradeLedger(ledger_path, seed)
+
 
     host = os.getenv("HOST")
     if host != "" and host!=None: config["HOST"] = host

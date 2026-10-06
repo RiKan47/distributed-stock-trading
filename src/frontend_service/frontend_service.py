@@ -18,6 +18,9 @@ import time
 # election lock: https://docs.python.org/3/library/threading.html#threading.Lock.acquire
 
 stock_cache = None
+cache_guard = threading.Lock()
+cache_generations = {}
+CACHE_TTL_SECONDS = 1.0
 
 config = {
     "HOST" : "172.17.0.2",
@@ -119,15 +122,22 @@ def handle_client(c, addr):
                     cacheMiss = False
                     response = None
                     # check if stock is present in cache
-                    if config["USE_CACHE"]: response = stock_cache.look_up(stock_name)
-                    if  response == None:
+                    with cache_guard:
+                        generation = cache_generations.get(stock_name, 0)
+                        cached = stock_cache.look_up(stock_name) if config["USE_CACHE"] else None
+                        if cached is not None and time.monotonic() - cached[1] < CACHE_TTL_SECONDS:
+                            response = cached[0]
+                    if response is None:
                         cacheMiss = True
                         # call catalog service in case if cache miss
                         response = call_catalog_service(stock_name)
                     resp_obj = json.loads(response)
                     if resp_obj.get("data"):
                         # add to cache in case of cache miss
-                        if cacheMiss and config["USE_CACHE"]: stock_cache.add_to_cache(stock_name, response)
+                        if cacheMiss and config["USE_CACHE"]:
+                            with cache_guard:
+                                if cache_generations.get(stock_name, 0) == generation:
+                                    stock_cache.add_to_cache(stock_name, (response, time.monotonic()))
                         response = build_response(200, {"data": resp_obj.get("data")})
                     elif resp_obj.get("error"):
                         response = build_response(resp_obj.get("error").get("code"), resp_obj)
@@ -161,7 +171,12 @@ def handle_client(c, addr):
                     quantity = body["quantity"]
                     order_type = body["type"]
                     print("order req: ", stock_name, quantity, order_type)
-                    payload = json.dumps({"name": stock_name, "quantity": quantity})
+                    if order_type not in ("buy", "sell"):
+                        raise HTTPError(400, "Order type must be buy or sell")
+                    request_id = headers.get("idempotency-key")
+                    if not request_id:
+                        raise HTTPError(400, "Idempotency-Key is required for trades")
+                    payload = json.dumps({"name": stock_name, "quantity": quantity, "request_id": request_id})
                     message = f"{order_type}:{payload}"
                     response = handle_order_service(message)  # {"data": {"transaction_number": transaction_number}}
                     resp_obj = json.loads(response)
@@ -177,7 +192,9 @@ def handle_client(c, addr):
             elif method == "DELETE":
                 if path.split('/')[1] == "invalidate":
                     stock_name = path.split("/")[2]
-                    stock_cache.invalidate(stock_name)
+                    with cache_guard:
+                        cache_generations[stock_name] = cache_generations.get(stock_name, 0) + 1
+                        stock_cache.invalidate(stock_name)
                     response = build_response(200, {"data": "invalidate request complete"})
                 else:
                     response = build_response(404, {"error":{"code":404,"message":"Invalid DELETE request"}})
@@ -212,7 +229,7 @@ def handle_client(c, addr):
 def build_response(status_code, data):
     
     # Helper function to create proper HTTP responses with keep-alive.
-    status_messages = {200: "OK", 400: "Bad Request", 422:"Unprocessable Entity", 404: "Not Found", 500: "Internal Server Error", 503: "Service Unavailable", 413: "Content Too Large", 414: "URI Too Long", 431: "Request Header Fields Too Large", 501: "Not Implemented"} # http error codes
+    status_messages = {200: "OK", 400: "Bad Request", 422:"Unprocessable Entity", 404: "Not Found", 500: "Internal Server Error", 503: "Service Unavailable", 413: "Content Too Large", 414: "URI Too Long", 431: "Request Header Fields Too Large", 501: "Not Implemented", 409: "Conflict"} # http error codes
     status_text = status_messages.get(status_code, "Unknown")
     body = json.dumps(data)
 

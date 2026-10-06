@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -45,12 +46,11 @@ def listening(port):
         return False
 
 
-def request(port, method, path, body=None):
+def request(port, method, path, body=None, request_id=None, expected_status=200):
     payload = json.dumps(body).encode() if body is not None else b""
-    headers = f"{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {len(payload)}\r\n\r\n".encode()
+    key = f"Idempotency-Key: {request_id or uuid.uuid4()}\r\n" if method == "POST" else ""
+    headers = f"{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {len(payload)}\r\n{key}\r\n".encode()
     with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
-        # The baseline server assumes one recv contains the request. A later
-        # phase tests and fixes that assumption; this demo sends one small write.
         sock.sendall(headers + payload)
         reader = sock.makefile("rb")
         status = int(reader.readline().split()[1])
@@ -64,9 +64,9 @@ def request(port, method, path, body=None):
         if length is None:
             raise RuntimeError("response omitted Content-Length")
         result = json.loads(reader.read(length))
-        if status != 200:
+        if status != expected_status:
             raise RuntimeError(f"{method} {path}: {status}, {result}")
-        return result["data"]
+        return result["data"] if status == 200 else result
 
 
 class Cluster:
@@ -95,10 +95,11 @@ class Cluster:
             stdout=log, stderr=subprocess.STDOUT,
         )
 
-    def start_order(self, replica):
-        self.start(f"order{replica}", "order_service/order_service.py", {
+    def start_order(self, replica, script=None, extra=None):
+        self.start(f"order{replica}", script or "order_service/order_service.py", {
             "ORDER_SERVICE_ID": str(replica), "ORDER_SERVICE_PORT": str(self.orders[replica-1]),
             "ORDER_LOG_FILE": str(self.directory / f"orders{replica}.csv"),
+            **(extra or {}),
         })
 
     def stop(self, name):

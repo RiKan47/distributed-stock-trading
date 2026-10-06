@@ -12,3 +12,5 @@
 .env.*
 !.env.example
 artifacts/
+data/*.sqlite3*
+!docs/*results.json

@@ -32,7 +32,7 @@ services:
       <<: *environment
       SERVICE_PORT: "6170"
       CATALOG_FILE: /data/catalog.csv
-    volumes: [trading-data:/data]
+    volumes: [ledger-data:/data]
   order1:
     <<: *service
     command: [src/order_service/order_service.py]
@@ -42,7 +42,7 @@ services:
       ORDER_SERVICE_PORT: "6175"
       ORDER_SERVICE_ID: "1"
       ORDER_LOG_FILE: /data/orders1.csv
-    volumes: [trading-data:/data]
+    volumes: [ledger-data:/data]
     depends_on:
       catalog: {condition: service_healthy}
   order2:
@@ -54,7 +54,7 @@ services:
       ORDER_SERVICE_PORT: "6176"
       ORDER_SERVICE_ID: "2"
       ORDER_LOG_FILE: /data/orders2.csv
-    volumes: [trading-data:/data]
+    volumes: [ledger-data:/data]
     depends_on:
       catalog: {condition: service_healthy}
   order3:
@@ -66,7 +66,7 @@ services:
       ORDER_SERVICE_PORT: "6177"
       ORDER_SERVICE_ID: "3"
       ORDER_LOG_FILE: /data/orders3.csv
-    volumes: [trading-data:/data]
+    volumes: [ledger-data:/data]
     depends_on:
       catalog: {condition: service_healthy}
   frontend:
@@ -82,4 +82,4 @@ services:
       order3: {condition: service_healthy}
 
 volumes:
-  trading-data:
+  ledger-data:
