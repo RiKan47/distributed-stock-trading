@@ -329,16 +329,14 @@ def call_order_and_get_txns(url, txn_no):
         return response
 
 def get_leader_url_from_id():
-    urls = config["ORDER_REPLICA_URLS"].split(",")
-    lurl = ""
-    for u in urls:
-        if len(u) == 0: continue
-        parsed = urlparse(u)
-        hostname = parsed.hostname
-        port = parsed.port 
-        repid = hostname[5:]
-        if int(repid) == int(config["LEADER_REPLICA_ID"]):
-            return u
+    # Replica IDs are protocol data, not a suffix of the DNS hostname.
+    for url in config["ORDER_REPLICA_URLS"].split(","):
+        if not url:
+            continue
+        response = send_msg_to_socket(url, 'ping:{}')
+        replica_id = response.get("data", {}).get("id")
+        if replica_id is not None and int(replica_id) == int(config["LEADER_REPLICA_ID"]):
+            return url
     return ""
 
 def get_leader_from_FE():
