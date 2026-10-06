@@ -12,11 +12,11 @@ These are candidates to tailor to the role and to your actual contribution. The 
 - Made per-replica CSV order logs recoverable projections with fsynced writes and gap-filling recovery; fault-injected a crash after catalog commit and verified same-key retry without a second inventory change.
 - Hardened the HTTP and internal TCP readers for fragmented and pipelined requests with size limits, then bounded failover retries and avoided automatically replaying writes with unknown outcomes.
 
-## Benchmark bullet after results exist
+## Measured workload candidate
 
-Do not use a performance claim yet. After a successful k6 run, replace this template with the measured values and environment from [benchmarks.md](benchmarks.md) and its raw results:
+- Built a reproducible k6 workload with idempotency and persisted-inventory checks; verified 2,700 distinct trades across nine runs with zero HTTP failures on a two-CPU ARM64 host.
 
-- Measured a same-host Python trading-service workload at 1, 8, and 16 virtual users (three repeats per level), reporting `[verified journeys/s]` and `[verified trade p50/p95/p99]` with all checks passing and zero HTTP failures.
+For a throughput figure, use the scoped result: median 97.25 journeys/sec at eight virtual users, with trade p95 111.77 ms and p99 179.42 ms across three 300-iteration runs. A journey includes multiple requests. See [benchmarks.md](benchmarks.md); do not describe this as distributed scaling or substitute historical AWS figures.
 
 ## How it complements Keystone KV
 

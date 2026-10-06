@@ -1,6 +1,6 @@
 # Distributed stock trading system
 
-A small Python project for studying a stock catalog, order processing, caching, replication, and the limits of a hand-built consensus experiment. The repository preserves the original course implementation as a baseline and is being extended with a repeatable local learning path.
+A Python stock-trading application with atomic inventory and order commits, durable idempotency keys, recoverable replica logs, and runnable crash demonstrations. It extends a collaborative course project while preserving the original source and documenting the limits of its experimental consensus path.
 
 ## Run the local walkthrough
 
@@ -59,6 +59,6 @@ The frontend limits leader retry to two attempts and retries an order only when 
 - Baseline import v0.1.1 and phase 02 are complete; phase 02 is tagged `v0.2.0`.
 - Phase 03, protocol framing and bounded failover, is merged as `v0.3.0`.
 - Phase 04, durable trade handling and idempotent requests, is merged as `v0.4.0`.
-- Phase 05, repeatable k6 measurements, is in progress. The harness is ready; recorded results and CI are pending.
+- Phase 05, repeatable k6 measurements, is complete as `v0.5.0`: nine runs verified 2,700 distinct trades with zero HTTP failures.
 
 There is no Raft implementation in this repository. The durability changes apply to `src/`; `src_paxos/` remains the experimental Paxos-style version with phase 03 framing but without the ledger guarantees described here. See [architecture](docs/architecture.md), [durability notes](docs/durability.md), [benchmark notes](docs/benchmarks.md), [resume bullet guide](docs/resume-bullets.md), [learning notes](docs/learning.md), [roadmap](docs/roadmap.md), and [interview guide](docs/interview.md). The original collaboration is credited in [ORIGIN.md](ORIGIN.md); the preserved import does not support assigning individual components to individual contributors.

@@ -50,13 +50,13 @@ Use a unique nonempty ASCII HTTP token of at most 128 characters for each intend
 
 It crashes an order node after the catalog has committed but before the CSV projection is written. The retry through another node returns the same order without a second inventory change; a conflicting body gets 409; catalog restart preserves the result; and the failed node rebuilds its projection. The captured output is in `docs/durability-demo-output.txt`.
 
-### What will the load test measure?
+### What did the load test show?
 
-The planned same-host k6 run mixes stock lookups, buy/sell orders, order retrieval, and same-key replay every fifth local iteration. It runs fresh clusters at 1, 8, and 16 virtual users, with 300 iterations and three repeats, checking requests and HTTP failures while recording latency distributions. Results are not recorded yet; I would not put a performance number on a resume until the run and environment are documented.
+Nine same-host k6 runs mixed stock lookups, buy/sell orders, order retrieval, and same-key replay at 1, 8, and 16 virtual users. All 2,700 distinct trades and 8,613 HTTP requests/checks passed, with inventory verified against the ledger. Median throughput increased from 46.14 journeys/sec at one user to 97.25 at eight, then flattened at 99.78 at sixteen; median per-run trade p99 rose from 22.10 ms to 652.10 ms. I would describe the host and workload, distinguish journeys from requests, and explain the saturation rather than claim linear scaling. See `docs/benchmarks.md` for all runs and limits.
 
 ### What does the Compose health check guarantee?
 
-Only that a TCP connection can be made to the service port. Compose makes the original leader-follower application convenient to run locally, but health status is not a consistency or quorum-commit guarantee. Its frontend is bound to `127.0.0.1:5001`, and `docker compose -f compose.yaml down -v` deletes the named volume containing CSV data.
+Only that a TCP connection can be made to the service port. Compose makes the default ledger-backed application convenient to run locally, but health status is not a consistency or quorum-commit guarantee. Its frontend is bound to `127.0.0.1:5001`, and `docker compose -f compose.yaml down -v` deletes the named volume containing the SQLite ledger and CSV projections.
 
 ### How do you install and run the demo?
 
