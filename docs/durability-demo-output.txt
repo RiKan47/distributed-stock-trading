@@ -1,0 +1,8 @@
+DURABLE TRADES - inventory and request identity share one commit
+  Order3 crashed after the SQLite commit and before its CSV projection.
+  Client received HTTP 503; inventory is 999 and the durable order exists.
+  Retry through order2 returned order 0; another replay changed no inventory.
+  Reusing the key for a different quantity returned HTTP 409.
+  Catalog restart preserved inventory, the request key, and its original result.
+  Restarted order3 rebuilt its missing projection from the authoritative ledger.
+Durability demo passed. The catalog is a single authority, not a consensus cluster.

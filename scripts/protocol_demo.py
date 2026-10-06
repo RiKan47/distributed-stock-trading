@@ -26,7 +26,7 @@ def demonstrate(cluster):
     print("TRADING PROTOCOL - real TCP request boundaries")
     body = json.dumps({"name": "GameStart", "quantity": 1, "type": "buy", "note": "x" * 2048}, separators=(",", ":")).encode()
     with socket.create_connection(("127.0.0.1", cluster.frontend), timeout=10) as sock:
-        headers = f"POST /orders HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(body)}\r\n\r\n".encode()
+        headers = f"POST /orders HTTP/1.1\r\nHost: localhost\r\nIdempotency-Key: protocol-demo\r\nContent-Length: {len(body)}\r\n\r\n".encode()
         sock.sendall(headers[:15])
         time.sleep(0.02)
         sock.sendall(headers[15:])

@@ -22,6 +22,8 @@ jobs:
         run: python scripts/walkthrough.py --paxos
       - name: Fragmentation and outage demo
         run: python scripts/protocol_demo.py
+      - name: Post-commit crash and retry demo
+        run: python scripts/durability_demo.py
       - name: Compose configuration
         run: docker compose -f compose.yaml config --quiet
   container:

@@ -92,21 +92,25 @@ def keep_latest_transaction_number(txn_no):
 
 
 def log_order_to_file(transaction_number, stock_name, order_type, quantity):
-    # Append a new order record to the order log file.
-    row = [transaction_number, stock_name, order_type, quantity]
-    # use write lock
+    row = [int(transaction_number), stock_name, order_type, int(quantity)]
+    existing = None
     with rw_lock.gen_wlock():
-        with open(config["ORDER_LOG_FILE"], "a", newline='') as file:
-            writer = csv.writer(file)
-            writer.writerow(row)
-            print("write row done in replica : ", config['REPLICA_ID'], row)
-    keep_latest_transaction_number(int(transaction_number))
-
-    # propagate orders to replicas only if the current node is replica node
+        with open(config["ORDER_LOG_FILE"], newline="") as stream:
+            for candidate in csv.DictReader(stream):
+                if int(candidate["transaction_number"]) == row[0]:
+                    existing = [int(candidate["transaction_number"]), candidate["name"], candidate["type"], int(candidate["quantity"])]
+                    break
+        if existing is not None and existing != row:
+            raise ValueError("Projection contains a conflicting order number")
+        if existing is None:
+            with open(config["ORDER_LOG_FILE"], "a", newline="") as stream:
+                csv.writer(stream).writerow(row)
+                stream.flush()
+                os.fsync(stream.fileno())
+    keep_latest_transaction_number(row[0])
     if is_current_replica_the_leader():
-        print("call replicas from leader...for stock", stock_name)
         propagate_to_other_replicas(row)
-    
+
 def log_buy_sell_order(stock_name, order_type, quantity):
     txn_num = get_next_transaction_number()
     log_order_to_file(txn_num, stock_name, order_type, quantity)
@@ -120,18 +124,8 @@ def add_order(data):
         row = data.get('row')
         print("got request from leader...for stock", row, "replica", config["REPLICA_ID"])
 
-        txn_id = int(row[0])
-        if order_ids_cache.look_up(txn_id) != None:
-            print(f"log order: txn id {txn_id} already added not adding again in the log_order flow")
-            return {"data" : "success"}
-        order_ids_cache.add_to_cache(txn_id, "")
-
-        # if int(row[0]) in config["CURR_RECOVERED_TXNS"]:
-        #     print(f"not replicating txn {row[0]} because it was part of recovered txns..not adding again")
-        #     return {"data" : "success"}
-        log_order_to_file(row[0], row[1],row[2],row[3])
-        # keep_latest_transaction_number(int(row[0]))
-        # log_order(row[0], row[1], row[2], row[3], False)
+        # The durable projection deduplicates; failed appends must remain retryable.
+        log_order_to_file(row[0], row[1], row[2], row[3])
         return {"data" : "success"}
     except Exception as e:
         print("this is the error"+str(e))
@@ -154,43 +148,32 @@ def add_order(data):
 #         response = sock.recv(1024).decode("utf-8")
 #         return response
 
-def handle_buy_order(order_data):
-    # Process a buy order - decrease stock value
-    stock_name = order_data.get("name")
-    quantity = order_data.get("quantity")
-
-    # Invalid quantity
-    if quantity <= 0:
-        return {"error":{"code": 422, "message":"Invalid quantity"}}
-
-    # Call catalog service to decrease stock
-    response = call_catalog_service("decrease", stock_name, quantity)
-    if response.get("error"):
+def process_trade(order_data, order_type):
+    try:
+        response = rpc_call((config["CATALOG_SERVICE_HOST"], config["CATALOG_SERVICE_PORT"]), "trade", {
+            "request_id": order_data.get("request_id"), "name": order_data.get("name"),
+            "type": order_type, "quantity": order_data.get("quantity"),
+        })
+    except RPCError as error:
+        message = "Trade outcome unknown; retry with the same idempotency key" if error.may_have_been_sent else "Catalog unavailable"
+        return {"error": {"code": 503, "message": message}}
+    if "error" in response:
+        if response["error"].get("code", 500) >= 500:
+            return {"error": {"code": 503, "message": "Trade outcome unknown; retry with the same idempotency key"}}
         return response
-    # Only on success, generate transaction number and log the order
-    # transaction_number = get_next_transaction_number()
-    txn_no = log_buy_sell_order(stock_name, "buy", quantity)
-    return {"data": {Transaction_number_key: txn_no}}
+    committed = response["data"]
+    try:
+        log_order_to_file(committed["transaction_number"], committed["name"], committed["type"], committed["quantity"])
+    except Exception:
+        return {"error": {"code": 503, "message": "Trade committed; order projection pending. Retry with the same idempotency key"}}
+    return response
 
+
+def handle_buy_order(order_data):
+    return process_trade(order_data, "buy")
 
 def handle_sell_order(order_data):
-    # Process a sell order - increase stock value
-    stock_name = order_data.get("name")
-    quantity = order_data.get("quantity")
-
-    # Invalid quantity
-    if quantity <= 0:
-        return {"error":{"code": 422, "message":"Invalid quantity"}}
-
-    # Call catalog service to increase stock
-    response = call_catalog_service("increase", stock_name, quantity)
-    if response.get("error"):
-        return response
-    # Only on success, generate transaction number and log the order
-    # transaction_number = get_next_transaction_number()
-    txn_no = log_buy_sell_order(stock_name, "sell", quantity)
-    return {"data": {Transaction_number_key: txn_no}}
-
+    return process_trade(order_data, "sell")
 
 def fetch_txn_by_transaction_number(transaction_number):
     with rw_lock.gen_rlock():
@@ -203,61 +186,25 @@ def fetch_txn_by_transaction_number(transaction_number):
 
 # get order api: fetch txn based on the txn number
 def get_order(order_data):
-    transaction_number = order_data.get(Transaction_number_key)
-    if transaction_number == None: 
-        return {"error":{"code": 422, "message":"Invalid order number"}}
-    try: 
-        if int(transaction_number) < 0: 
-            return {"error":{"code": 422, "message":"Invalid order number"}}
-    except Exception as e:
-            return {"error": {"code": 422, "message":"invalid order number: "+str(e)}}
-            
-    # fetch transaction:
-    txn = fetch_txn_by_transaction_number(transaction_number)
-    if txn == None:
-        return {"error": {"code": 404, "message":"Transaction not found"}}
-    return_txn = {"number": txn[Transaction_number_key], "name": txn["name"], "type": txn["type"], "quantity": txn["quantity"]}
-    return {"data": return_txn} 
+    number = order_data.get(Transaction_number_key)
+    try:
+        number = int(number)
+        if not 0 <= number <= (1 << 63) - 1:
+            raise ValueError()
+    except (TypeError, ValueError):
+        return {"error": {"code": 422, "message": "Invalid order number"}}
+    try:
+        return rpc_call((config["CATALOG_SERVICE_HOST"], config["CATALOG_SERVICE_PORT"]), "get_order", {"transaction_number": number})
+    except RPCError:
+        return {"error": {"code": 503, "message": "Catalog unavailable"}}
 
-# get all transactions after the transaction number.
 def get_all_txns_next_to_id(data):
-    transaction_number = data.get(Transaction_number_key)
-    with rw_lock.gen_rlock():
-        with open(config["ORDER_LOG_FILE"], newline='') as csvfile:
-            reader = csv.DictReader(csvfile)
-            rows = []
-            for row in reader:
-                if int(row[Transaction_number_key]) > int(transaction_number):
-                        rows.append(row)
-            print(f"returning {len(rows)} rows from get_all_txns_next_to_id from leader starting from txn id {transaction_number}", rows)
-            return {"data": {"rows":rows}} 
+    return rpc_call((config["CATALOG_SERVICE_HOST"], config["CATALOG_SERVICE_PORT"]), "orders_since", {"after": int(data.get(Transaction_number_key, -1))})
 
-
-# log bulk orders
 def log_all_rows(rows):
-    # Append a new order record to the order log file.
-    # row = [transaction_number, stock_name, order_type, quantity]
-    last_txn_id = -1
-    
-    with rw_lock.gen_rlock(), open(config["ORDER_LOG_FILE"], "a", newline='') as file:
-        for r in rows:
-            txn_id =  int(r[Transaction_number_key])
-            # check in cache
-            if order_ids_cache.look_up(txn_id) != None:
-                print(f"recovery flow: txn id {txn_id} already added not adding again in the recory flow")
-                continue
-            # add to cache
-            last_txn_id = max(last_txn_id, txn_id)
-            print(f"recovery flow: adding txn id {txn_id} to cache to avoid duplication")
-            order_ids_cache.add_to_cache(txn_id, "")
-            writer = csv.writer(file)
-            row = [r[Transaction_number_key], r[Transaction_name_key], r[Transaction_type_key], r[Transaction_quantity_key]]
-            writer.writerow(row)
-    if last_txn_id != -1: keep_latest_transaction_number(last_txn_id)
+    for row in rows:
+        log_order_to_file(row["transaction_number"], row["name"], row["type"], row["quantity"])
 
-
-
-# propogate order to other replicas
 def propagate_to_other_replicas(row_data):
     # json_data = json.dumps(row_data)
     urls = config["ORDER_REPLICA_URLS"].split(",")
@@ -323,31 +270,17 @@ def build_error_obj(code, message):
      return {"error":{"code":code, "message" :message}}
 
 
-def recover_from_crash(txn_num):
-    # call the order servivce leader replica to get all the transactions
-    try:
-        lurl = get_leader_from_FE()
-    except Exception as e:
-        print("an error occured or no need of recovery as front end is not up yet.....", e)
-        return 
-
-    if lurl == "": return build_error_obj(500, "cannot find leader id to get all transactions")
-    # global transaction_counter
-    response, resp_obj = None, None
-    try:
-        response = call_order_and_get_txns(lurl, txn_num)
-        resp_obj = json.loads(response)
-    except Exception as e:
-        print("exception response decode failed ", e, response, resp_obj)
-        return 
-
-    if "data" in resp_obj:
-        rows =  resp_obj.get('data').get('rows')
-        print(f"Replica: {config['REPLICA_ID']}..recovering...got {rows} from the leader {lurl}..adding rows to file")
+def recover_from_crash(txn_num=-1):
+    # Start from the beginning so a higher local ID cannot hide a missing row.
+    # Persistent ID-based deduplication makes reapplying earlier pages safe.
+    after = -1
+    while True:
+        response = rpc_call((config["CATALOG_SERVICE_HOST"], config["CATALOG_SERVICE_PORT"]), "orders_since", {"after": after})
+        rows = response["data"]["rows"]
         log_all_rows(rows)
-        return {"data":"recovered from crash"}
-    return response
-
+        if len(rows) < 100:
+            return {"data": "projection recovered"}
+        after = int(rows[-1]["transaction_number"])
 
 def get_latest_txn_id():
     global transaction_counter
@@ -438,12 +371,7 @@ def init_order_log():
                 rows = list(reader)
 
                 if len(rows) == 0 or rows[0] != [Transaction_number_key, "name", "type", "quantity"]:
-                    # Header is missing or incorrect, rewrite header
-                    with open(config["ORDER_LOG_FILE"], "w", newline='') as file:
-                        writer = csv.writer(file)
-                        writer.writerow([Transaction_number_key, "name", "type", "quantity"])
-                    print("Header was missing or incorrect. Rewritten.")
-                    transaction_counter = -1  # Start fresh since no valid data exists
+                    raise ValueError("Existing order log has an invalid header")
                 else:
                     # Header exists, determine last transaction number
                     if len(rows) > 1:
