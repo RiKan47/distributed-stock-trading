@@ -1,0 +1,139 @@
+# References:
+# https://docs.docker.com/reference/compose-file/services/#depends_on
+# https://docs.docker.com/reference/compose-file/networks/
+
+networks:
+  lab3-network:
+    driver: bridge
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend_service.Dockerfile
+    ports:
+      - "5001:5000"
+    environment:
+      - HOST=0.0.0.0
+      - FRONTEND_SERVICE_PORT=5000
+      - ORDER_SERVICE_URL=http://order:6175
+      - ORDER_SERVICE_HOST=order
+      - ORDER_SERVICE_PORT=6175
+      - CATALOG_SERVICE_URL=http://catalog:6170
+      - CATALOG_SERVICE_HOST=catalog
+      - CATALOG_SERVICE_PORT=6170
+      - FRONTEND_SERVICE_CACHE_SIZE=10
+      - FRONTEND_SERVICE_USE_CACHE=True
+      - ORDER_REPLICA_URLS=http://order1:6175,http://order2:6176,http://order3:6177
+
+    depends_on:
+      - catalog
+      - order1
+      - order2
+      - order3
+    networks:
+      - lab3-network
+
+  order1:
+    build:
+      context: .
+      dockerfile: order_service.Dockerfile
+    ports:
+      - "6175:6175"
+    volumes:
+      - ./data:/data  # Persist order logs and data
+    environment:
+      - ORDER_SERVICE_ID=1
+      - HOST=0.0.0.0
+      - ORDER_SERVICE_PORT=6175
+      - CATALOG_SERVICE_URL=http://catalog:6170
+      - CATALOG_SERVICE_HOST=catalog
+      - CATALOG_SERVICE_PORT=6170
+      - ORDER_LOG_FILE=/data/orders1.csv
+      - FRONTEND_SERVICE_HOST=frontend
+      - FRONTEND_SERVICE_PORT=5000
+      - ORDER_REPLICA_URLS=http://order1:6175,http://order2:6176,http://order3:6177
+    depends_on:
+      - catalog
+    networks:
+      - lab3-network
+  order2:
+    build:
+      context: .
+      dockerfile: order_service.Dockerfile
+    ports:
+      - "6176:6176"
+    volumes:
+      - ./data:/data  # Persist order logs and data
+    environment:
+      - ORDER_SERVICE_ID=2
+      - HOST=0.0.0.0
+      - ORDER_SERVICE_PORT=6176
+      - CATALOG_SERVICE_URL=http://catalog:6170
+      - CATALOG_SERVICE_HOST=catalog
+      - CATALOG_SERVICE_PORT=6170
+      - ORDER_LOG_FILE=/data/orders2.csv
+      - FRONTEND_SERVICE_HOST=frontend
+      - FRONTEND_SERVICE_PORT=5000
+      - ORDER_REPLICA_URLS=http://order1:6175,http://order2:6176,http://order3:6177
+    depends_on:
+      - catalog
+    networks:
+      - lab3-network
+  order3:
+    build:
+      context: .
+      dockerfile: order_service.Dockerfile
+    ports:
+      - "6177:6177"
+    volumes:
+      - ./data:/data  # Persist order logs and data
+    environment:
+      - ORDER_SERVICE_ID=3
+      - HOST=0.0.0.0
+      - ORDER_SERVICE_PORT=6177
+      - CATALOG_SERVICE_URL=http://catalog:6170
+      - CATALOG_SERVICE_HOST=catalog
+      - CATALOG_SERVICE_PORT=6170
+      - ORDER_LOG_FILE=/data/orders3.csv
+      - FRONTEND_SERVICE_HOST=frontend
+      - FRONTEND_SERVICE_PORT=5000
+      - ORDER_REPLICA_URLS=http://order1:6175,http://order2:6176,http://order3:6177
+    depends_on:
+      - catalog
+    networks:
+      - lab3-network
+  catalog:
+    build:
+      context: .
+      dockerfile: catalog_service.Dockerfile
+    ports:
+      - "6170:6170"
+    volumes:
+      - ./data:/data  # Persist catalog database
+    environment:
+      - HOST=0.0.0.0
+      - CATALOG_SERVICE_PORT=6170
+      - CATALOG_FILE=/data/catalog.csv
+      - FRONTEND_SERVICE_HOST=frontend
+      - FRONTEND_SERVICE_PORT=5000
+      - FRONTEND_SERVICE_USE_CACHE=True
+    networks:
+      - lab3-network
+
+
+  client:
+    build:
+      context: .
+      dockerfile: client.Dockerfile
+    networks:
+      - lab3-network
+    volumes:
+      - ./src/client:/lab3/src/client
+      - ./src/test:/lab3/src/test 
+    environment:
+      - FRONTEND_SERVICE_HOST=frontend
+      - FRONTEND_SERVICE_PORT=5000
+    working_dir: /lab3
+    command: ["sleep", "infinity"]  # Keeps the container running
+
+
