@@ -1,0 +1,85 @@
+name: stock-trading
+
+x-service: &service
+  build: .
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 256m
+  pids_limit: 160
+  init: true
+  healthcheck:
+    test: [CMD, python, -c, "import os,socket; s=socket.create_connection(('127.0.0.1',int(os.environ['SERVICE_PORT'])),1); s.close()"]
+    interval: 2s
+    timeout: 2s
+    retries: 15
+
+x-environment: &environment
+  HOST: 0.0.0.0
+  FRONTEND_SERVICE_HOST: frontend
+  FRONTEND_SERVICE_PORT: "5000"
+  CATALOG_SERVICE_HOST: catalog
+  CATALOG_SERVICE_PORT: "6170"
+  ORDER_REPLICA_URLS: http://order1:6175,http://order2:6176,http://order3:6177
+  FRONTEND_SERVICE_USE_CACHE: "True"
+  FRONTEND_SERVICE_CACHE_SIZE: "2"
+
+services:
+  catalog:
+    <<: *service
+    command: [src/catalog_service/catalog_service.py]
+    environment:
+      <<: *environment
+      SERVICE_PORT: "6170"
+      CATALOG_FILE: /data/catalog.csv
+    volumes: [trading-data:/data]
+  order1:
+    <<: *service
+    command: [src/order_service/order_service.py]
+    environment:
+      <<: *environment
+      SERVICE_PORT: "6175"
+      ORDER_SERVICE_PORT: "6175"
+      ORDER_SERVICE_ID: "1"
+      ORDER_LOG_FILE: /data/orders1.csv
+    volumes: [trading-data:/data]
+    depends_on:
+      catalog: {condition: service_healthy}
+  order2:
+    <<: *service
+    command: [src/order_service/order_service.py]
+    environment:
+      <<: *environment
+      SERVICE_PORT: "6176"
+      ORDER_SERVICE_PORT: "6176"
+      ORDER_SERVICE_ID: "2"
+      ORDER_LOG_FILE: /data/orders2.csv
+    volumes: [trading-data:/data]
+    depends_on:
+      catalog: {condition: service_healthy}
+  order3:
+    <<: *service
+    command: [src/order_service/order_service.py]
+    environment:
+      <<: *environment
+      SERVICE_PORT: "6177"
+      ORDER_SERVICE_PORT: "6177"
+      ORDER_SERVICE_ID: "3"
+      ORDER_LOG_FILE: /data/orders3.csv
+    volumes: [trading-data:/data]
+    depends_on:
+      catalog: {condition: service_healthy}
+  frontend:
+    <<: *service
+    command: [src/frontend_service/frontend_service.py]
+    environment:
+      <<: *environment
+      SERVICE_PORT: "5000"
+    ports: [127.0.0.1:5001:5000]
+    depends_on:
+      order1: {condition: service_healthy}
+      order2: {condition: service_healthy}
+      order3: {condition: service_healthy}
+
+volumes:
+  trading-data:

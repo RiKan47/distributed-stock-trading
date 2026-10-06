@@ -1,0 +1,18 @@
+# Keep this experimental variant in its own Compose project and data volume.
+services:
+  catalog:
+    command: [src_paxos/catalog_service/catalog_service.py]
+  frontend:
+    command: [src_paxos/frontend_service/frontend_service.py]
+  order1:
+    command: [src_paxos/order_service/order_service.py]
+    environment:
+      ORDER_SERVICE_USE_PAXOS: "True"
+  order2:
+    command: [src_paxos/order_service/order_service.py]
+    environment:
+      ORDER_SERVICE_USE_PAXOS: "True"
+  order3:
+    command: [src_paxos/order_service/order_service.py]
+    environment:
+      ORDER_SERVICE_USE_PAXOS: "True"
