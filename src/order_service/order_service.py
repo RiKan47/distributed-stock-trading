@@ -127,15 +127,6 @@ def add_order(data):
         # The durable projection deduplicates; failed appends must remain retryable.
         log_order_to_file(row[0], row[1], row[2], row[3])
         return {"data" : "success"}
-        order_ids_cache.add_to_cache(txn_id, "")
-
-        # if int(row[0]) in config["CURR_RECOVERED_TXNS"]:
-        #     print(f"not replicating txn {row[0]} because it was part of recovered txns..not adding again")
-        #     return {"data" : "success"}
-        log_order_to_file(row[0], row[1],row[2],row[3])
-        # keep_latest_transaction_number(int(row[0]))
-        # log_order(row[0], row[1], row[2], row[3], False)
-        return {"data" : "success"}
     except Exception as e:
         print("this is the error"+str(e))
         return  {"data" : "failure"}
