@@ -8,6 +8,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
     && mkdir /data && chown trading:trading /data
 COPY src ./src
 COPY src_paxos ./src_paxos
+COPY shared ./shared
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER trading
 ENTRYPOINT ["python", "-u"]

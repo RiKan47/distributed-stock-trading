@@ -20,6 +20,8 @@ jobs:
         run: python scripts/walkthrough.py
       - name: Experimental Paxos walkthrough
         run: python scripts/walkthrough.py --paxos
+      - name: Fragmentation and outage demo
+        run: python scripts/protocol_demo.py
       - name: Compose configuration
         run: docker compose -f compose.yaml config --quiet
   container:

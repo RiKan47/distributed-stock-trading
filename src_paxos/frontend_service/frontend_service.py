@@ -1,3 +1,8 @@
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from shared.rpc import JSONReader, RPCError, call as rpc_call
+from shared.http_protocol import HTTPError, read_request
 import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -45,128 +50,64 @@ election_lock = threading.Lock()
 # ORDER_SERVICE_PORT = 6175
 
 def call_catalog_service(stock_name):
-    # Call the catalog service
-    # action "lookup" 
-    payload = json.dumps({"name": stock_name})
-    message = f"lookup:{payload}"
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.connect((config["CATALOG_SERVICE_HOST"], config["CATALOG_SERVICE_PORT"]))
-        sock.sendall(message.encode("utf-8"))
-        response = sock.recv(1024).decode("utf-8")
-        return response
-    
+    try:
+        response = rpc_call((config["CATALOG_SERVICE_HOST"], config["CATALOG_SERVICE_PORT"]), "lookup", {"name": stock_name})
+        return json.dumps(response)
+    except RPCError:
+        return json.dumps({"error": {"code": 503, "message": "Catalog unavailable"}})
 
-# handle order service request and service failures.
 def handle_order_service(message):
-    try:
-        with socket.create_connection((config["ORDER_SERVICE_HOST"], config["ORDER_SERVICE_PORT"]), timeout=5) as sock:
-            sock.sendall(message.encode("utf-8"))
-            return sock.recv(1024).decode("utf-8")
-    except Exception as e:
-        # exception when connecting to the order service
-        print(f"exception: {e}. Failed to connect to current leader {order_replicas_metadata['CURRENT_LEADER']}")
+    action, payload = message.split(":", 1)
+    data = json.loads(payload)
+    for attempt in range(2):
+        endpoint = order_replicas_metadata.get("ENDPOINT")
+        try:
+            if endpoint is None:
+                raise RPCError("No order leader available", False)
+            return json.dumps(rpc_call(endpoint, action, data))
+        except RPCError as error:
+            # Once a write might have reached the server, retrying can apply
+            # the trade twice. Report ambiguity instead of replaying it.
+            if action.lower() in ("buy", "sell") and error.may_have_been_sent:
+                return json.dumps({"error": {"code": 503, "message": "Order outcome unknown; write was not retried"}})
+            if attempt == 0:
+                with election_lock:
+                    elect_new_leader()
+    return json.dumps({"error": {"code": 503, "message": "Order service unavailable"}})
 
-        # allow only one leader election, keep others waiting until election is done
-        if election_lock.acquire(blocking=False):
-            try:
-                print("running leader election...")
-                if elect_new_leader() == -1: return # just a safe check
-                print("new leader election complete : ", order_replicas_metadata["CURRENT_LEADER"])
-            finally:
-                # release lock when election is done
-                election_lock.release()
-        else:
-            print("leader election in process, waiting...")
-            while election_lock.locked():
-                time.sleep(0.2)
-
-        return handle_order_service(message)  # retry all waiting requests
-    
-
-
-# set_leader
-# call order replicas to update the current leader.
 def set_leader(url, leader_id):
-    # Call the order service
-    # action is "set_leader" to set current leader
     parsed = urlparse(url)
-    hostname = parsed.hostname
-    port = parsed.port 
-    payload = json.dumps({"id":leader_id})
-    message = f"set_leader:{payload}"
-    try: 
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.connect((hostname, port))
-            sock.sendall(message.encode("utf-8"))
-            response = sock.recv(1024).decode("utf-8")
-            # resp_obj = json.loads(response) 
-    except Exception as e:
-        return
-    
-# ping order replica
-def ping_order_replica(url):
-    # Call the order service
-    # action is "ping" to get replica id.
-    parsed = urlparse(url)
-    hostname = parsed.hostname
-    port = parsed.port 
-    payload = json.dumps({})
-    message = f"ping:{payload}"
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.connect((hostname, port))
-            sock.sendall(message.encode("utf-8"))
-            response = sock.recv(1024).decode("utf-8")
-            resp_obj = json.loads(response) 
-            if 'data' not in resp_obj: return -1
-            return int(resp_obj["data"]["id"])
-    except Exception as e:
-        print(f"exception while connecting to order replica {url} : ", e)
+        rpc_call((parsed.hostname, parsed.port), "set_leader", {"id": leader_id}, timeout=1)
+        return True
+    except RPCError:
+        return False
+
+def ping_order_replica(url):
+    parsed = urlparse(url)
+    try:
+        response = rpc_call((parsed.hostname, parsed.port), "ping", {}, timeout=1)
+        return int(response.get("data", {}).get("id", -1))
+    except (RPCError, ValueError, TypeError):
         return -1
 
-
-
-# Handles a single client session on the same thread
 def handle_client(c, addr):
     currTimeOut = config["CONNECTION_TIMEOUT_IN_SECS"]
     print(f"\tNew client connected: {addr} on thread {threading.current_thread().name}")
     c.settimeout(currTimeOut)
+    reader = c.makefile("rb")
     while True:
         try:
             # sample request: "GET /stocks/<stock-name> HTTP/1.1\r\nHost: 172.17.0.2\r\n\r\n"
-            request = c.recv(1024)
-            if not request:
-                print(f"\tclosing connection with client: {addr} on thread {threading.current_thread().name}")
+            parsed_request = read_request(reader)
+            if parsed_request is None:
                 break
-            request = request.decode('utf-8').strip()
-            # parse request:
-            request_lines = request.split("\r\n")
-            if not request_lines[0]:
-                continue
-
-            request_line = request_lines[0].split()
-            if len(request_line) < 2:
-                continue
-
-            method = request_line[0]
-            path = request_line[1]
-
-            url = urlparse(path)
-            path = url.path
-            query_params = parse_qs(url.query)
-
-            # Parse headers
-            headers = {}
-            for line in request_lines[1:]:
-                if line:
-                    key, value = line.split(': ', 1)
-                    headers[key.lower()] = value
-
-            if config["CONNECTION_TIMEOUT_HEADER"].lower() in headers:
-                # Get Connection-Timeout header
-                currTimeOut = headers.get(config["CONNECTION_TIMEOUT_HEADER"].lower())
-                c.settimeout(int(currTimeOut))
-                print("Connection-Timeout header detected: Client Timeout : ", currTimeOut)
+            method, path, headers, body = parsed_request
+            path = urlparse(path).path
+            requested_timeout = int(headers.get(config["CONNECTION_TIMEOUT_HEADER"].lower(), currTimeOut))
+            if not 1 <= requested_timeout <= 300:
+                raise HTTPError(400, "Connection timeout must be 1..300 seconds")
+            c.settimeout(requested_timeout)
 
             print(f"\tHandling request {path} from {addr} on thread {threading.current_thread().name}")
 
@@ -215,7 +156,7 @@ def handle_client(c, addr):
             elif method == "POST":
                 if path == "/orders":
                     # print("order post: ", request_lines[-1])
-                    body = json.loads(request_lines[-1])
+                    body = json.loads(body)
                     stock_name = body["name"]
                     quantity = body["quantity"]
                     order_type = body["type"]
@@ -248,64 +189,59 @@ def handle_client(c, addr):
             # Send response
             c.sendall(response.encode("utf-8"))
 
-        except Exception as e:
-            print(f"\tError handling request from {addr}: {e}")
+        except (HTTPError, ValueError, KeyError, IndexError, TypeError) as error:
+            status = error.status if isinstance(error, HTTPError) else 400
+            try:
+                c.sendall(build_response(status, {"error": {"code": status, "message": str(error)}}).encode("utf-8"))
+            except OSError:
+                pass
+            break
+        except OSError:
+            break
+        except Exception:
+            try:
+                c.sendall(build_response(500, {"error": {"code": 500, "message": "Internal server error"}}).encode("utf-8"))
+            except OSError:
+                pass
             break
 
+    reader.close()
     c.close() # close the connection
 
 
 def build_response(status_code, data):
     
     # Helper function to create proper HTTP responses with keep-alive.
-    status_messages = {200: "OK", 400: "Bad Request", 422:"Unprocessable Entity", 404: "Not Found", 500: "Internal Server Error"} # http error codes
+    status_messages = {200: "OK", 400: "Bad Request", 422:"Unprocessable Entity", 404: "Not Found", 500: "Internal Server Error", 503: "Service Unavailable", 413: "Content Too Large", 414: "URI Too Long", 431: "Request Header Fields Too Large", 501: "Not Implemented"} # http error codes
     status_text = status_messages.get(status_code, "Unknown")
     body = json.dumps(data)
 
     # return response
     return f"""HTTP/1.1 {status_code} {status_text}\r
 Content-Type: application/json\r
-Content-Length: {len(body)}\r
+Content-Length: {len(body.encode("utf-8"))}\r
 Connection: keep-alive\r
 \r
 {body}"""
 
 # leader election: call all replicas: pick the one that returns max id.
 def elect_new_leader():
-    order_urls = config["ORDER_REPLICA_URLS"]
-    maxi_id = -1
-    print("\torder urls", order_urls)
-    try:
-        # call all replicas
-        for u in order_urls:
-            if len(u) == 0: continue
-            id = ping_order_replica(u)
-            print("\tpong id from ", id, u)
-            if id == -1: continue
-            if id > maxi_id:
-                maxi_id = id
-            order_replicas_metadata["REPLICA_URLS"][id] = u
-        # pick the one that returns max id.
-        order_replicas_metadata["CURRENT_LEADER"] = maxi_id
-        leader_url = order_replicas_metadata['REPLICA_URLS'][order_replicas_metadata['CURRENT_LEADER']]
-        print(f"\tmax replica id is {order_replicas_metadata['CURRENT_LEADER']}, the leader @ {leader_url}")
-        
-        if order_replicas_metadata["CURRENT_LEADER"] == -1:
-            print("order service leader selection failed in frontend")
-            return -1
-
-        for u in order_urls:
-            set_leader(u, maxi_id)
-        
-        # set order host
-        parsed = urlparse(leader_url)
-        config["ORDER_SERVICE_HOST"] = parsed.hostname
-        config["ORDER_SERVICE_PORT"] = parsed.port
-
-    except Exception as e:
-        print("exception e ", str(e))
-        return
-
+    candidates = []
+    for url in config["ORDER_REPLICA_URLS"]:
+        replica_id = ping_order_replica(url)
+        if replica_id >= 0:
+            candidates.append((replica_id, url))
+    if not candidates:
+        order_replicas_metadata.update(CURRENT_LEADER=-1, ENDPOINT=None)
+        return -1
+    replica_id, url = max(candidates)
+    for other_url in config["ORDER_REPLICA_URLS"]:
+        set_leader(other_url, replica_id)
+    parsed = urlparse(url)
+    # Publish the host/port together so concurrent requests use one endpoint.
+    order_replicas_metadata.update(CURRENT_LEADER=replica_id, ENDPOINT=(parsed.hostname, parsed.port))
+    config["ORDER_SERVICE_HOST"], config["ORDER_SERVICE_PORT"] = parsed.hostname, parsed.port
+    return replica_id
 
 def poll_order_service(t=10):
     while(True):
@@ -313,6 +249,17 @@ def poll_order_service(t=10):
         print("poll order service....")
         message = f"ping:{json.dumps({})}"
         handle_order_service(message)
+
+
+connection_slots = threading.BoundedSemaphore(100)
+
+
+def serve_admitted_client(conn, addr):
+    try:
+        handle_client(conn, addr)
+    finally:
+        conn.close()
+        connection_slots.release()
 
 
 def main():
@@ -377,7 +324,10 @@ def main():
 
     while True:
         c, addr = s.accept()
-        executor.submit(handle_client, c, addr)  # Assign client to a thread
+        if not connection_slots.acquire(blocking=False):
+            c.close()
+            continue
+        executor.submit(serve_admitted_client, c, addr)  # Assign client to a thread
 
 
 if __name__ == "__main__":

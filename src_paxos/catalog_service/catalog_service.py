@@ -1,3 +1,7 @@
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from shared.rpc import JSONReader, RPCError, call as rpc_call
 import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -131,7 +135,7 @@ def invalidate_cache_fe_req(stock_name):
     host = config["FRONTEND_SERVICE_HOST"]
     port = config["FRONTEND_SERVICE_PORT"]
     url = f"http://{host}:{port}/invalidate/{stock_name}"
-    requests.delete(url, headers={"Connection-Timeout": "10"})
+    requests.delete(url, headers={"Connection-Timeout": "10"}, timeout=3)
 
 # Handle stock update (increment or decrement based on order type)
 def update_stock(order_data, action):
@@ -180,22 +184,14 @@ def handle_lookup(req_data):
 # Handles client requests
 def handle_client(c, addr):
     print(f"New client connected: {addr} on thread {threading.current_thread().name}")
+    c.settimeout(5)
+    reader = JSONReader(c)
     while True:
         try:
-            request = c.recv(1024)
-            if not request:
-                print(f"closing connection with client: {addr} on thread {threading.current_thread().name}")
+            parsed_command = reader.read(command=True)
+            if parsed_command is None:
                 break
-
-            # Parse the action and payload.
-            # "lookup:{"name": "GameStart"} {"data": {"name": "GameStart", "price": 150.5, "quantity": 100}}
-            # "increase:{"name": "GameStart", "quantity": 1}" {"status": "Stock updated", "name": "GameStart", "new_quantity": 101}
-            # "decrease:{"name": "GameStart", "quantity": 1}" {"status": "Stock updated", "name": "GameStart", "new_quantity": 99}
-            request = request.decode("utf-8").strip()
-            print("curr-action", request)
-            action, payload = request.split(":",1)
-            req_data = json.loads(payload)
-            # print("curr-action", action, req_data)
+            action, req_data = parsed_command
 
             if action.lower() == "lookup":
                 response = handle_lookup(req_data)
@@ -218,6 +214,17 @@ def str_to_bool(s):
     return s.lower() in ('true', '1', 'yes', 'on', 't', 'y')
 
 # Main function to start the catalog server
+connection_slots = threading.BoundedSemaphore(100)
+
+
+def serve_admitted_client(conn, addr):
+    try:
+        handle_client(conn, addr)
+    finally:
+        conn.close()
+        connection_slots.release()
+
+
 def main():
     config["CATALOG_FILE"] = os.getenv("CATALOG_FILE", config["CATALOG_FILE"])
 
@@ -251,7 +258,10 @@ def main():
 
     while True:
         c, addr = s.accept()
-        executor.submit(handle_client, c, addr)
+        if not connection_slots.acquire(blocking=False):
+            c.close()
+            continue
+        executor.submit(serve_admitted_client, c, addr)
 
 if __name__ == "__main__":
     main()
