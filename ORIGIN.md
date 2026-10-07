@@ -6,4 +6,4 @@ This repository preserves our original implementation and adds improvements to d
 
 The current `src/` application extends the original leader–follower design. `src_paxos/` preserves our experimental Paxos-style variant. The original design and AWS reports describe coursework experiments; current measurements are documented separately in [benchmarks.md](docs/benchmarks.md).
 
-Follow-up work uses phase branches, pull requests, and milestone tags. See [architecture.md](docs/architecture.md) for the current design and guarantees, and [learning.md](docs/learning.md) for a walkthrough of the project.
+Follow-up work uses phase branches, pull requests, and milestone tags. See [architecture.md](docs/architecture.md) for the current design and guarantees. The runnable demonstrations are described in [README.md](README.md).

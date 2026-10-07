@@ -69,8 +69,6 @@ Nine recorded runs verified 2,700 distinct trades and 513 duplicate retries with
 
 ## Explore the project
 
-- [Learning guide](docs/learning.md): follow a request through the services and run the demonstrations.
 - [Architecture](docs/architecture.md): storage, replication, consistency, and the experimental Paxos variant.
 - [Durability](docs/durability.md): retry semantics, recovery, and persistent storage.
-- [Interview guide](docs/interview.md): explain the implementation and its tradeoffs.
 - [Project origin](ORIGIN.md) and [milestones](docs/roadmap.md): collaboration credit and development history.
