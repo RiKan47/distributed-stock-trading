@@ -1,11 +1,9 @@
 # Project origin
 
-This project began as a collaboration between the owners of `RiKan47` and `chaitanya1812` during a distributed systems course. The original source was published in [chaitanya1812/trading-system](https://github.com/chaitanya1812/trading-system).
+I co-developed this project with Chaitanya during our distributed systems course. Our original source was published in [chaitanya1812/trading-system](https://github.com/chaitanya1812/trading-system).
 
-The import preserves original commit `1b766841c85b5490b148bda10c4e629be154cfcf` and its author metadata. That repository uploaded the project in one commit, so its git history does not establish who wrote each component. We credit the original implementation jointly rather than infer individual ownership from that commit.
+This repository preserves our original implementation and adds improvements to durability, recovery, testing, and documentation. The import retains original commit `1b766841c85b5490b148bda10c4e629be154cfcf` and its author metadata; tag `v0.1.1` marks that baseline. Credit for the original course project is shared.
 
-`src` extends the original leader–follower application; tag `v0.1.1` preserves the imported baseline. `src_paxos` contains its experimental Paxos-style variant. The original documentation and AWS reports describe historical coursework results; they are not measurements of subsequent improvements.
+The current `src/` application extends the original leader–follower design. `src_paxos/` preserves our experimental Paxos-style variant. The original design and AWS reports describe coursework experiments; current measurements are documented separately in [benchmarks.md](docs/benchmarks.md).
 
-New work uses phase branches, reviewed pull requests, and milestone tags. The original import is retained as a baseline. Protocol corrections, reproducible demos, and durability improvements are recorded in subsequent commits and the current documentation.
-
-No Raft implementation has been located in this source. The Paxos-style version does not currently establish linearizability, safe Multi-Paxos, or durable quorum commit acknowledgements. See the evolving README and learning notes for the current behavior.
+Follow-up work uses phase branches, pull requests, and milestone tags. See [architecture.md](docs/architecture.md) for the current design and guarantees, and [learning.md](docs/learning.md) for a walkthrough of the project.
