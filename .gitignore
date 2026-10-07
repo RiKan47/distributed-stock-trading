@@ -14,3 +14,8 @@
 artifacts/
 data/*.sqlite3*
 !docs/*results.json
+
+# Personal preparation is maintained outside this repository.
+/docs/learning.md
+/docs/interview.md
+/docs/resume-bullets.md
