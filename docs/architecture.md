@@ -26,3 +26,23 @@ Order CSV files are projections rather than the source of truth. Projection appe
 This is a single catalog authority backed by local SQLite, not a quorum or highly available database. If the catalog is unavailable, trades cannot commit. The frontend cache uses invalidation, a one-second TTL, and a generation check to prevent an in-flight stale lookup from being reinserted after invalidation; cached reads are not claimed to be linearizable.
 
 `src_paxos/` retains the experimental Paxos-style transaction path, with protocol framing from phase 03. It does not use this ledger or inherit these durability and idempotency guarantees. There is no Raft implementation in the repository.
+
+## Original consensus experiment
+
+The imported `src_paxos/` code contains prepare, accept, and learn exchanges. It does not preserve accepted-value selection correctly or persist acceptor state, and a client response can precede quorum completion. These are protocol safety gaps; a passing serial walkthrough does not establish correct Multi-Paxos behavior. The historical design and AWS reports under `docs/` describe the original coursework experiments rather than current measurements.
+
+Run its native serial walkthrough separately:
+
+```bash
+.venv/bin/python scripts/walkthrough.py --paxos
+```
+
+For its Compose setup, stop the default application before starting the experimental project on the same published port:
+
+```bash
+docker compose -f compose.yaml down
+docker compose -p stock-trading-paxos -f compose.yaml -f compose.paxos.yaml up --build -d --wait
+docker compose -p stock-trading-paxos -f compose.yaml -f compose.paxos.yaml down
+```
+
+The separate Compose project has its own data volume. Its CSV transaction path does not use the current SQLite ledger. The older `docker-compose.yml` files remain historical setup material. Compose health checks verify TCP port availability, not commit correctness.
